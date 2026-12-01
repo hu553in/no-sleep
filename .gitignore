@@ -1,0 +1,7 @@
+/target/
+/NoSleep.app/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.iml

@@ -1,0 +1,87 @@
+[package]
+name = "no-sleep"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+bytemuck = "1"
+dispatch2 = "0.3"
+jiff = { version = "1", features = ["serde"] }
+libc = "0.2"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "objc2-core-foundation",
+  "NSAlert",
+  "NSApplication",
+  "NSAttributedString",
+  "NSButton",
+  "NSCell",
+  "NSColor",
+  "NSControl",
+  "NSDatePicker",
+  "NSDatePickerCell",
+  "NSFont",
+  "NSFontDescriptor",
+  "NSGraphics",
+  "NSImage",
+  "NSMenu",
+  "NSMenuItem",
+  "NSText",
+  "NSResponder",
+  "NSRunningApplication",
+  "NSScreen",
+  "NSSound",
+  "NSStatusBar",
+  "NSStatusBarButton",
+  "NSStatusItem",
+  "NSTextField",
+  "NSView",
+  "NSWindow",
+  "NSWorkspace",
+] }
+objc2-core-audio = { version = "0.3", default-features = false, features = [
+  "std",
+  "AudioHardware",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSAttributedString",
+  "NSRange",
+  "NSData",
+  "NSDate",
+  "NSGeometry",
+  "NSNotification",
+  "NSRunLoop",
+  "NSProcessInfo",
+  "NSString",
+  "NSTimer",
+  "NSURL",
+  "NSUserDefaults",
+] }
+rmcp = { version = "3.12", default-features = false, features = [
+  "macros",
+  "server",
+  "transport-streamable-http-server",
+] }
+schemars = { version = "1", features = ["uuid1"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync"] }
+tokio-util = "0.7"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[[example]]
+name = "mcp-test-app"
+path = "tests/support/app.rs"
+
+[dev-dependencies]
+escargot = "1"
+tempfile = "3"
+reqwest = { version = "0.13", default-features = false }
+rmcp = { version = "3.12", default-features = false, features = [
+  "client",
+  "transport-streamable-http-client-reqwest",
+] }
+tokio = { version = "1", features = ["macros", "time"] }

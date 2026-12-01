@@ -1,0 +1,58 @@
+# NoSleep
+
+NoSleep is a macOS menu bar alarm that checks whether you stayed awake. By default, three minutes
+after you press **Stop**, it pings and asks **Are you awake?** If you miss the 90-second check, the
+520 Hz alarm rings again.
+
+## Install
+
+On macOS 13 or later, install the Xcode Command Line Tools and
+[stable Rust](https://www.rust-lang.org/tools/install). Then download and build NoSleep:
+
+```sh
+git clone https://github.com/hu553in/no-sleep.git
+cd no-sleep
+make build
+```
+
+Move `NoSleep.app` to **Applications** and open it. Choose **Add Alarm** from the menu bar to set a
+one-time or daily alarm. Keep NoSleep running and your Mac awake for alarms to ring.
+
+NoSleep is ad hoc signed and not notarized. If macOS blocks it after you move it to
+**Applications**, run this command in Terminal and open it again.
+
+```sh
+xattr -cr /Applications/NoSleep.app
+```
+
+## Alarm settings
+
+- **Alarm Protection** is on by default. It keeps supported outputs unmuted at full volume and
+  blocks quitting from the first ring through the wake-up check. If an alarm is scheduled, **Quit**
+  asks for confirmation. Turn protection off for an alarm that uses your current volume and ends
+  when you press **Stop**.
+- **Wake-Up Check Delay** sets the wait after **Stop**. Choose **Off** to skip the check while
+  keeping protection during the ring.
+- **Wake-Up Check Timeout** sets how long you have to press **I'm awake**.
+
+## MCP server
+
+Connect an MCP client over Streamable HTTP to `http://127.0.0.1:7521/mcp` to list, get, create,
+update, or delete alarms. The server is on by default and accepts local connections without
+credentials.
+
+Use **Settings → MCP Server** to turn it off or on. If the port is busy, NoSleep asks for another.
+Use the port shown in the menu.
+
+## Development
+
+With Bun and Homebrew installed, run the following to set up the checks and Git hooks.
+
+```sh
+rustup component add rustfmt clippy
+brew install cargo-audit shfmt
+bunx lefthook install
+make check
+```
+
+`make check-fix` applies automatic fixes.
