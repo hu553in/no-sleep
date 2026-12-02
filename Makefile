@@ -23,7 +23,7 @@ check-hooks:
 
 .PHONY: check-vulns
 check-vulns:
-	cargo audit
+	env -u GIT_INDEX_FILE cargo audit
 
 .PHONY: test
 test:
