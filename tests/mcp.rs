@@ -1,10 +1,11 @@
 use std::{
     net::{Ipv4Addr, TcpListener},
-    process::{Child, Command},
+    path::Path,
+    process::{Child, Command, Stdio},
     time::Duration,
 };
 
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, tz::Offset};
 use rmcp::{
     ServiceExt,
     model::CallToolRequestParams,
@@ -24,31 +25,57 @@ impl Drop for TestApp {
     }
 }
 
-#[tokio::test]
-async fn alarm_tools_manage_the_running_apps_schedule() {
-    let binary = escargot::CargoBuild::new()
+fn test_app(directory: &Path) -> Command {
+    let mut command = escargot::CargoBuild::new()
         .example("mcp-test-app")
         .current_release()
         .arg("--locked")
         .run()
+        .unwrap()
+        .command();
+    command.arg(directory).env("TZ", "UTC");
+    command
+}
+
+#[test]
+fn menu_actions_respect_alarm_intent_and_protection() {
+    let directory = tempfile::tempdir().unwrap();
+    let output = test_app(directory.path())
+        .args(["--check-menu", "-mcpDisabled", "YES"])
+        .stderr(Stdio::inherit())
+        .output()
         .unwrap();
+    assert!(
+        output.status.success(),
+        "native menu test exited with {}",
+        output.status
+    );
+    assert!(
+        output.stdout.ends_with(b"Menu checks passed\n"),
+        "app quit before finishing the menu checks"
+    );
+}
+
+#[tokio::test]
+async fn alarm_tools_manage_the_running_apps_schedule() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut command = test_app(directory.path());
     let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .unwrap()
         .local_addr()
         .unwrap()
         .port();
-    let directory = tempfile::tempdir().unwrap();
     let app = TestApp(
-        binary
-            .command()
-            .arg(directory.path())
+        command
             .args([
                 "-mcpPort",
                 &port.to_string(),
                 "-mcpDisabled",
                 "NO",
                 "-alarmProtectionDisabled",
-                "YES",
+                "NO",
+                "-preRingLockSeconds",
+                "43200",
             ])
             .spawn()
             .unwrap(),
@@ -115,7 +142,9 @@ async fn exercise_tools(port: u16) {
     };
     let list = async || call("list_alarms", json!({})).await.unwrap()["alarms"].clone();
     assert_eq!(list().await, json!([]));
-    let hour = (ZonedDateTime::now().hour() + 12) % 24;
+    // Both enabled test alarms stay hours away from delivery in the test app's zone.
+    let utc_hour = Offset::UTC.to_datetime(Timestamp::now()).hour();
+    let hour = (utc_hour + 16) % 24;
     let alarm = call(
         "create_alarm",
         json!({"hour": hour, "minute": 15, "enabled": false}),
@@ -141,18 +170,65 @@ async fn exercise_tools(port: u16) {
     .await;
     assert!(invalid.is_err());
     assert_eq!(list().await, json!([expected]));
-    expected["minute"] = json!(30);
+
+    let mut locked = call(
+        "create_alarm",
+        json!({"hour": (utc_hour + 9) % 24, "minute": 15}),
+    )
+    .await
+    .unwrap();
+    let locked_id = Uuid::parse_str(locked["id"].as_str().unwrap()).unwrap();
+    for (tool, args) in [
+        (
+            "update_alarm",
+            json!({"id": locked_id, "enabled": false, "repeats": false}),
+        ),
+        (
+            "update_alarm",
+            json!({"id": locked_id, "hour": (utc_hour + 10) % 24}),
+        ),
+        (
+            "update_alarm",
+            json!({"id": locked_id, "minute": 14, "repeats": false}),
+        ),
+        ("delete_alarm", json!({"id": locked_id})),
+    ] {
+        assert!(call(tool, args).await.is_err(), "{tool} bypassed the lock");
+        assert_eq!(list().await, json!([expected, locked]));
+    }
+
+    locked["repeats"] = json!(false);
     assert_eq!(
-        call("update_alarm", json!({"id": id, "minute": 30}))
+        call("update_alarm", json!({"id": locked_id, "repeats": false}))
             .await
             .unwrap(),
+        locked
+    );
+    assert_eq!(
+        call(
+            "update_alarm",
+            json!({"id": locked_id, "hour": locked["hour"], "minute": 15})
+        )
+        .await
+        .unwrap(),
+        locked
+    );
+    expected["minute"] = json!(30);
+    expected["enabled"] = json!(true);
+    assert_eq!(
+        call(
+            "update_alarm",
+            json!({"id": id, "minute": 30, "enabled": true})
+        )
+        .await
+        .unwrap(),
         expected
     );
     assert_eq!(
         call("delete_alarm", json!({"id": id})).await.unwrap(),
         expected
     );
-    assert_eq!(list().await, json!([]));
+    assert_eq!(list().await, json!([locked]));
     assert!(call("get_alarm", json!({"id": id})).await.is_err());
     client.cancel().await.unwrap();
 }

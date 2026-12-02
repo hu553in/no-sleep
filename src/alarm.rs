@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::AmbiguousOffset;
-use jiff::{Timestamp, ZonedDateTime};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -34,6 +34,60 @@ impl Alarm {
 
     pub fn time(&self) -> String {
         format!("{:02}:{:02}", self.hour, self.minute)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(isize)]
+pub enum PreRingLock {
+    Off = 0,
+    ThirtyMinutes = 1800,
+    OneHour = 3600,
+    ThreeHours = 10800,
+    SixHours = 21600,
+    TwelveHours = 43200,
+}
+
+impl PreRingLock {
+    pub const OPTIONS: [(Self, &'static str); 6] = [
+        (Self::Off, "Off"),
+        (Self::ThirtyMinutes, "30 min"),
+        (Self::OneHour, "1 hr"),
+        (Self::ThreeHours, "3 hr"),
+        (Self::SixHours, "6 hr"),
+        (Self::TwelveHours, "12 hr"),
+    ];
+
+    pub fn from_seconds(seconds: isize) -> Option<Self> {
+        Self::OPTIONS
+            .into_iter()
+            .find_map(|(option, _)| (option as isize == seconds).then_some(option))
+    }
+
+    pub fn is_locked(self, alarm: &Alarm, now: &ZonedDateTime) -> bool {
+        self != Self::Off
+            && next_occurrence(alarm, now).is_some_and(|next| {
+                next.duration_since(now.timestamp()) <= SignedDuration::from_secs(self as i64)
+            })
+    }
+
+    pub fn check_change(
+        self,
+        original: &Alarm,
+        candidate: Option<&Alarm>,
+        now: &ZonedDateTime,
+    ) -> Result<(), String> {
+        if self.is_locked(original, now)
+            && !candidate.is_some_and(|a| {
+                a.enabled && (a.hour, a.minute) == (original.hour, original.minute)
+            })
+        {
+            return Err(format!(
+                "The {} alarm is locked until it rings. Only its repeat setting can change.",
+                original.time()
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -130,44 +184,55 @@ pub fn take_due(alarms: &mut [Alarm], now: DateTime) -> bool {
     due
 }
 
-pub fn next_alarm<'a>(alarms: &'a [Alarm], now: &ZonedDateTime) -> Option<&'a Alarm> {
-    let utc_minute = |t: Timestamp| t.as_nanosecond().div_euclid(60_000_000_000);
-    let minute = utc_minute(now.timestamp());
+fn next_occurrence(alarm: &Alarm, now: &ZonedDateTime) -> Option<Timestamp> {
+    if !alarm.enabled {
+        return None;
+    }
+    let time = Time::new(
+        alarm.hour.try_into().ok()?,
+        alarm.minute.try_into().ok()?,
+        0,
+        0,
+    )
+    .ok()?;
+    // Include the current local minute until take_due has delivered it.
+    let minute = now
+        .timestamp()
+        .saturating_sub(SignedDuration::new(
+            i64::from(now.second()),
+            now.subsec_nanosecond(),
+        ))
+        .ok()?;
     let zone = now.time_zone();
-    let upcoming = |t: &Timestamp| utc_minute(*t) >= minute;
+    let upcoming = |t: &Timestamp| *t >= minute;
+    // A clock change just after midnight can repeat part of yesterday.
+    let mut day = now.date().yesterday().unwrap_or(now.date());
+    loop {
+        if alarm.last_fired != Some(day) {
+            let occurrence = zone.to_ambiguous_timestamp(day.to_datetime(time));
+            let next = match occurrence.offset() {
+                AmbiguousOffset::Gap { .. } => None,
+                AmbiguousOffset::Unambiguous { .. } => {
+                    occurrence.unambiguous().ok().filter(upcoming)
+                }
+                AmbiguousOffset::Fold { .. } => occurrence
+                    .earlier()
+                    .ok()
+                    .filter(upcoming)
+                    .or_else(|| occurrence.later().ok().filter(upcoming)),
+            };
+            if next.is_some() {
+                return next;
+            }
+        }
+        day = day.tomorrow().ok()?;
+    }
+}
+
+pub fn next_alarm<'a>(alarms: &'a [Alarm], now: &ZonedDateTime) -> Option<&'a Alarm> {
     alarms
         .iter()
-        .filter(|a| a.enabled)
-        .filter_map(|alarm| {
-            let time = Time::new(
-                alarm.hour.try_into().ok()?,
-                alarm.minute.try_into().ok()?,
-                0,
-                0,
-            )
-            .ok()?;
-            let mut day = now.date();
-            loop {
-                if alarm.last_fired != Some(day) {
-                    let occurrence = zone.to_ambiguous_timestamp(day.to_datetime(time));
-                    let next = match occurrence.offset() {
-                        AmbiguousOffset::Gap { .. } => None,
-                        AmbiguousOffset::Unambiguous { .. } => {
-                            occurrence.unambiguous().ok().filter(upcoming)
-                        }
-                        AmbiguousOffset::Fold { .. } => occurrence
-                            .earlier()
-                            .ok()
-                            .filter(upcoming)
-                            .or_else(|| occurrence.later().ok().filter(upcoming)),
-                    };
-                    if let Some(next) = next {
-                        return Some((next, alarm));
-                    }
-                }
-                day = day.tomorrow().ok()?;
-            }
-        })
+        .filter_map(|alarm| next_occurrence(alarm, now).map(|next| (next, alarm)))
         .min_by_key(|(t, _)| *t)
         .map(|(_, alarm)| alarm)
 }

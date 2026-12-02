@@ -37,6 +37,64 @@ fn next_alarm_handles_skipped_and_repeated_local_times() {
 }
 
 #[test]
+fn pre_ring_lock_includes_the_boundary_and_pending_minute_until_delivery() {
+    let at = |day, hour, minute, second, nanosecond| {
+        TimeZone::UTC
+            .to_zoned_datetime(date(2026, 12, day).at(hour, minute, second, nanosecond))
+            .unwrap()
+    };
+    let mut alarm = Alarm::new(7, 0, true, true);
+    let interval = PreRingLock::TwelveHours;
+    let just_before = at(1, 18, 59, 59, 999_999_999);
+    let boundary = at(1, 19, 0, 0, 0);
+    let pending = at(2, 7, 0, 59, 0);
+    assert!(!PreRingLock::Off.is_locked(&alarm, &pending));
+    assert!(!interval.is_locked(&alarm, &just_before));
+    assert!(interval.is_locked(&alarm, &boundary));
+    let disabled = Alarm::new(7, 0, true, false);
+    assert!(!interval.is_locked(&disabled, &boundary));
+    assert!(interval.is_locked(&alarm, &pending));
+    assert!(interval.check_change(&alarm, None, &pending).is_err());
+    assert!(take_due(
+        std::slice::from_mut(&mut alarm),
+        pending.datetime()
+    ));
+    assert!(alarm.enabled);
+    assert!(interval.check_change(&alarm, None, &pending).is_ok());
+}
+
+#[test]
+fn pre_ring_lock_uses_elapsed_time_across_dst_changes() {
+    let zone = TimeZone::get("America/New_York").unwrap();
+    let interval = PreRingLock::ThirtyMinutes;
+
+    let spring = zone
+        .to_zoned_datetime(date(2026, 3, 8).at(1, 55, 0, 0))
+        .unwrap();
+    let after_gap = Alarm::new(3, 15, true, true);
+    let skipped_hour = Alarm::new(2, 50, true, true);
+    assert!(!interval.is_locked(&skipped_hour, &spring));
+    assert!(interval.is_locked(&after_gap, &spring));
+
+    let fall = zone
+        .to_ambiguous_zoned_datetime(date(2026, 11, 1).at(1, 50, 0, 0))
+        .earlier()
+        .unwrap();
+    let second_hour = Alarm::new(1, 10, true, true);
+    assert!(interval.is_locked(&second_hour, &fall));
+    assert!(!interval.is_locked(&Alarm::new(1, 25, true, true), &fall));
+
+    // At 00:01 Goose Bay moved back to 23:01 on the previous date.
+    let before_midnight_fold: ZonedDateTime = "2009-11-01T00:00:30-03:00[America/Goose_Bay]"
+        .parse()
+        .unwrap();
+    let mut late_alarm = Alarm::new(23, 15, true, true);
+    assert!(interval.is_locked(&late_alarm, &before_midnight_fold));
+    late_alarm.last_fired = Some(date(2009, 10, 31));
+    assert!(!interval.is_locked(&late_alarm, &before_midnight_fold));
+}
+
+#[test]
 fn last_fired_keeps_its_nullable_date_schema() {
     let schema = serde_json::to_value(schemars::schema_for!(Alarm)).unwrap();
     let field = &schema["properties"]["last_fired"];

@@ -28,9 +28,14 @@ xattr -cr /Applications/NoSleep.app
 ## Alarm settings
 
 - **Alarm Protection** is on by default. It keeps supported outputs unmuted at full volume and
-  blocks quitting from the first ring through the wake-up check. If an alarm is scheduled, **Quit**
-  asks for confirmation. Turn protection off for an alarm that uses your current volume and ends
-  when you press **Stop**.
+  blocks quitting from the first ring through the wake-up check. With upcoming alarms, **Quit** asks
+  for confirmation unless an alarm is locked. With protection off, alarms use your current volume
+  and end when you press **Stop**.
+- **Lock Alarms Before Ringing** is off by default and requires **Alarm Protection**. Choose **30
+  min**, **1 hr**, **3 hr**, **6 hr**, or **12 hr**. During that interval before an enabled alarm
+  rings, you can still change whether it repeats. The menu and MCP block changing its time,
+  disabling it, or deleting it. While any alarm is locked, you also can't quit, shorten the lock,
+  turn off **Alarm Protection**, or change the wake-up check delay or timeout.
 - **Wake-Up Check Delay** sets the wait after **Stop**. Choose **Off** to skip the check while
   keeping protection during the ring.
 - **Wake-Up Check Timeout** sets how long you have to press **I'm awake**.

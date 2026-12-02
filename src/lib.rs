@@ -4,10 +4,11 @@ mod mcp;
 mod wake;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashSet;
 use std::num::NonZeroU16;
 use std::time::Duration;
 
-use alarm::{Alarm, UpdateAlarm};
+use alarm::{Alarm, PreRingLock, UpdateAlarm};
 use jiff::civil::date;
 use jiff::tz::Offset;
 use jiff::{Timestamp, ZonedDateTime};
@@ -24,12 +25,103 @@ struct AlarmWindow {
     clock: Retained<NSTextField>,
 }
 
+struct EditedAlarm {
+    saved: Alarm,
+    draft_time: Option<(u32, u32)>,
+    draft_enabled: Option<bool>,
+    draft_repeats: Option<bool>,
+    details: Retained<NSTextField>,
+    message: Retained<NSTextField>,
+}
+
 struct Editor {
-    original: Option<Alarm>,
+    editing: Option<EditedAlarm>,
     window: Retained<NSWindow>,
     time: Retained<NSDatePicker>,
     daily: Retained<NSButton>,
     enabled: Retained<NSButton>,
+}
+
+fn refresh_field<T: Copy + Eq>(draft: &mut Option<T>, input: T, previous: T, saved: T) -> T {
+    // A matching external write does not commit the user's draft.
+    if *draft != Some(input) {
+        *draft = (input != previous).then_some(input);
+    }
+    draft.unwrap_or(saved)
+}
+
+impl Editor {
+    fn alarm_id(&self) -> Option<Uuid> {
+        self.editing.as_ref().map(|edit| edit.saved.id)
+    }
+
+    fn selected_time(&self) -> (u32, u32) {
+        let seconds = self.time.dateValue().timeIntervalSince1970() as i64;
+        let time = Offset::UTC.to_datetime(Timestamp::from_second(seconds).unwrap());
+        (time.hour() as u32, time.minute() as u32)
+    }
+
+    fn refresh(&mut self, saved: &Alarm, locked: bool) {
+        let picked = self.selected_time();
+        let checked = self.enabled.state() != 0;
+        let daily = self.daily.state() != 0;
+        let Some(edit) = &mut self.editing else {
+            return;
+        };
+
+        let time = refresh_field(
+            &mut edit.draft_time,
+            picked,
+            (edit.saved.hour, edit.saved.minute),
+            (saved.hour, saved.minute),
+        );
+        let enabled = refresh_field(
+            &mut edit.draft_enabled,
+            checked,
+            edit.saved.enabled,
+            saved.enabled,
+        );
+        let repeats = refresh_field(
+            &mut edit.draft_repeats,
+            daily,
+            edit.saved.repeats,
+            saved.repeats,
+        );
+        if picked != time {
+            set_picker_time(&self.time, time.0, time.1);
+        }
+        if checked != enabled {
+            self.enabled.setState(isize::from(enabled));
+        }
+        if daily != repeats {
+            self.daily.setState(isize::from(repeats));
+        }
+        if saved.last_fired != edit.saved.last_fired {
+            edit.details.setStringValue(&alarm_details(saved));
+        }
+        edit.saved.clone_from(saved);
+
+        let pending_time = time != (saved.hour, saved.minute);
+        let pending_enabled = enabled != saved.enabled;
+        self.time.setEnabled(!locked || pending_time);
+        self.enabled.setEnabled(!locked || pending_enabled);
+        if !locked || (!pending_time && !pending_enabled) {
+            edit.message.setStringValue(ns_string!(""));
+        }
+    }
+}
+
+fn alarm_details(alarm: &Alarm) -> Retained<NSString> {
+    let last_fired = alarm
+        .last_fired
+        .map_or_else(|| "Never".into(), |d| d.to_string());
+    NSString::from_str(&format!("Last fired: {last_fired}\nID: {}", alarm.id))
+}
+
+fn set_picker_time(picker: &NSDatePicker, hour: u32, minute: u32) {
+    let anchor = date(1970, 1, 1).at(hour as i8, minute as i8, 0, 0);
+    let seconds = Offset::UTC.to_timestamp(anchor).unwrap().as_second();
+    picker.setDateValue(&NSDate::dateWithTimeIntervalSince1970(seconds as f64));
 }
 
 struct PortDialog {
@@ -51,8 +143,41 @@ struct App {
     ping: Option<Retained<NSSound>>,
     status: OnceCell<Retained<NSStatusItem>>,
     menu: Retained<NSMenu>,
+    menu_locks: RefCell<HashSet<Uuid>>,
     alert: RefCell<Option<AlarmWindow>>,
     editor: RefCell<Option<Editor>>,
+}
+
+impl App {
+    fn lock_preference(&self) -> PreRingLock {
+        PreRingLock::from_seconds(self.prefs.integerForKey(ns_string!("preRingLockSeconds")))
+            .unwrap_or(PreRingLock::Off)
+    }
+
+    fn pre_ring_lock(&self) -> PreRingLock {
+        if protection_enabled(&self.prefs) {
+            self.lock_preference()
+        } else {
+            PreRingLock::Off
+        }
+    }
+
+    fn locked_alarms(&self, now: &ZonedDateTime) -> HashSet<Uuid> {
+        let lock = self.pre_ring_lock();
+        if lock == PreRingLock::Off {
+            return HashSet::new();
+        }
+        self.alarms
+            .borrow()
+            .iter()
+            .filter(|alarm| lock.is_locked(alarm, now))
+            .map(|alarm| alarm.id)
+            .collect()
+    }
+
+    fn can_change_timing(&self, alarms_locked: bool) -> bool {
+        self.phase.get() == Phase::Idle && protection_enabled(&self.prefs) && !alarms_locked
+    }
 }
 
 define_class!(
@@ -109,7 +234,7 @@ define_class!(
         }
 
         #[unsafe(method(applicationShouldTerminate:))]
-        fn should_terminate(&self, _: &NSApplication) -> NSApplicationTerminateReply {
+        fn should_terminate(&self, app: &NSApplication) -> NSApplicationTerminateReply {
             let state = self.ivars();
             if state.phase.get().protected() {
                 if let Some(alert) = state.alert.borrow().as_ref() {
@@ -123,10 +248,14 @@ define_class!(
             if state.confirming_quit.get() {
                 return NSApplicationTerminateReply::TerminateCancel;
             }
-            let next = alarm::next_alarm(&state.alarms.borrow(), &ZonedDateTime::now()).map(Alarm::time);
+            let now = ZonedDateTime::now();
+            if !state.locked_alarms(&now).is_empty() {
+                return NSApplicationTerminateReply::TerminateCancel;
+            }
+            let next = alarm::next_alarm(&state.alarms.borrow(), &now).map(Alarm::time);
             let Some(time) = next else { return NSApplicationTerminateReply::TerminateNow };
 
-            let prompt = NSAlert::new(self.mtm());
+            let prompt = app_alert(app);
             prompt.setMessageText(ns_string!("Quit NoSleep?"));
             prompt.setInformativeText(&NSString::from_str(&format!("Your {time} alarm won’t ring.")));
             let cancel = prompt.addButtonWithTitle(ns_string!("Cancel"));
@@ -139,7 +268,9 @@ define_class!(
             state.confirming_quit.set(false);
             if reply == NSAlertSecondButtonReturn {
                 self.update(false);
-                if !state.phase.get().protected() {
+                if !state.phase.get().protected()
+                    && state.locked_alarms(&ZonedDateTime::now()).is_empty()
+                {
                     return NSApplicationTerminateReply::TerminateNow;
                 }
             }
@@ -215,10 +346,24 @@ define_class!(
         #[unsafe(method(toggleProtection:))]
         fn toggle_protection(&self, _: &NSMenuItem) {
             let state = self.ivars();
-            if state.phase.get() == Phase::Idle {
+            if state.phase.get() == Phase::Idle && state.locked_alarms(&ZonedDateTime::now()).is_empty() {
                 state.prefs.setBool_forKey(protection_enabled(&state.prefs), ns_string!("alarmProtectionDisabled"));
                 self.refresh_menu();
             }
+        }
+
+        #[unsafe(method(setPreRingLock:))]
+        fn set_pre_ring_lock(&self, item: &NSMenuItem) {
+            let state = self.ivars();
+            let Some(lock) = PreRingLock::from_seconds(item.tag()) else { return };
+            if state.phase.get() != Phase::Idle || !protection_enabled(&state.prefs) {
+                return;
+            }
+            if lock < state.lock_preference() && !state.locked_alarms(&ZonedDateTime::now()).is_empty() {
+                return;
+            }
+            state.prefs.setInteger_forKey(lock as isize, ns_string!("preRingLockSeconds"));
+            self.refresh_menu();
         }
 
         #[unsafe(method(setCheckDelay:))]
@@ -239,7 +384,7 @@ define_class!(
         fn toggle_alarm(&self, item: &NSMenuItem) {
             if let Some(id) = menu_alarm_id(item) {
                 let _ = self.change_alarm(id, |a| {
-                    a.enabled = !a.enabled;
+                    a.enabled = item.state() == 0;
                     Ok(())
                 });
             }
@@ -269,23 +414,39 @@ define_class!(
         #[unsafe(method(saveAlarm:))]
         fn save_alarm(&self, _: &NSButton) {
             let Some(editor) = self.ivars().editor.take() else { return };
-            let seconds = editor.time.dateValue().timeIntervalSince1970() as i64;
-            let time = Offset::UTC.to_datetime(Timestamp::from_second(seconds).unwrap());
-            let (hour, minute) = (time.hour() as u32, time.minute() as u32);
+            let (hour, minute) = editor.selected_time();
             let repeats = editor.daily.state() != 0;
             let enabled = editor.enabled.state() != 0;
-            if let Some(original) = editor.original {
-                let update = UpdateAlarm::from_editor(&original, hour, minute, repeats, enabled);
-                if !update.is_empty() {
-                    let _ = self.change_alarm(update.id, |a| update.apply(a));
+            if let Some(edit) = &editor.editing {
+                let update = UpdateAlarm::from_editor(&edit.saved, hour, minute, repeats, enabled);
+                if !update.is_empty()
+                    && let Err(error) = self.change_alarm(update.id, |a| update.apply(a))
+                {
+                    edit.message.setStringValue(&NSString::from_str(&error));
+                    self.ivars().editor.replace(Some(editor));
+                    return;
                 }
             } else {
                 self.insert_alarm(Alarm::new(hour, minute, repeats, enabled));
             }
             editor.window.close();
         }
+
+        #[unsafe(method(editorFieldChanged:))]
+        fn editor_field_changed(&self, _: &NSControl) {
+            self.refresh_editor(&self.ivars().menu_locks.borrow());
+        }
     }
 );
+
+fn app_alert(app: &NSApplication) -> Retained<NSAlert> {
+    let alert = NSAlert::new(app.mtm());
+    // The default alert icon can become generic if the running app bundle moves.
+    if let Some(icon) = app.applicationIconImage() {
+        unsafe { alert.setIcon(Some(&icon)) };
+    }
+    alert
+}
 
 fn alert_text(phase: Phase, wall: &ZonedDateTime, now: Duration) -> String {
     match phase {
@@ -348,6 +509,7 @@ impl Delegate {
             ping: NSSound::soundNamed(ns_string!("Ping")),
             status: OnceCell::new(),
             menu: NSMenu::new(mtm),
+            menu_locks: RefCell::default(),
             alert: RefCell::default(),
             editor: RefCell::default(),
         });
@@ -371,31 +533,45 @@ impl Delegate {
         id: Uuid,
         edit: impl FnOnce(&mut Alarm) -> Result<(), String>,
     ) -> Result<Alarm, String> {
-        let alarms = &self.ivars().alarms;
-        let index = alarms
-            .borrow()
-            .iter()
-            .position(|a| a.id == id)
-            .ok_or("Alarm not found")?;
-        edit(&mut alarms.borrow_mut()[index])?;
-        self.update(true);
-        Ok(alarms.borrow()[index].clone())
+        let state = self.ivars();
+        let wall = ZonedDateTime::now();
+        let index = {
+            let mut alarms = state.alarms.borrow_mut();
+            let index = alarms
+                .iter()
+                .position(|a| a.id == id)
+                .ok_or("Alarm not found")?;
+            let original = &alarms[index];
+            let mut candidate = original.clone();
+            edit(&mut candidate)?;
+            state
+                .pre_ring_lock()
+                .check_change(original, Some(&candidate), &wall)?;
+            alarms[index] = candidate;
+            index
+        };
+        // An edit to the current minute must ring even if that minute ends during validation.
+        self.update_at(true, &wall);
+        Ok(state.alarms.borrow()[index].clone())
     }
 
     fn remove_alarm(&self, id: Uuid) -> Result<Alarm, String> {
-        let mut alarms = self.ivars().alarms.borrow_mut();
+        let state = self.ivars();
+        let mut alarms = state.alarms.borrow_mut();
         let index = alarms
             .iter()
             .position(|a| a.id == id)
             .ok_or("Alarm not found")?;
+        state
+            .pre_ring_lock()
+            .check_change(&alarms[index], None, &ZonedDateTime::now())?;
         let removed = alarms.remove(index);
         drop(alarms);
-        if let Some(editor) = self
-            .ivars()
+        let editor = state
             .editor
             .borrow_mut()
-            .take_if(|editor| editor.original.as_ref().is_some_and(|a| a.id == id))
-        {
+            .take_if(|editor| editor.alarm_id() == Some(id));
+        if let Some(editor) = editor {
             editor.window.close();
         }
         self.update(true);
@@ -413,8 +589,11 @@ impl Delegate {
     }
 
     fn update(&self, schedule_changed: bool) {
+        self.update_at(schedule_changed, &ZonedDateTime::now());
+    }
+
+    fn update_at(&self, schedule_changed: bool, wall: &ZonedDateTime) {
         let state = self.ivars();
-        let wall = ZonedDateTime::now();
         let now = continuous_now();
         let mut next = state.phase.get().advance(now);
         let due = alarm::take_due(&mut state.alarms.borrow_mut(), wall.datetime());
@@ -425,13 +604,18 @@ impl Delegate {
         if changed {
             self.save_alarms();
         }
-        self.refresh_title(&wall);
+        self.refresh_title(wall);
         if state.phase.get() != next {
             self.enter(next, now);
             return;
         }
         if changed {
             self.refresh();
+        } else {
+            let locked = state.locked_alarms(wall);
+            if *state.menu_locks.borrow() != locked {
+                self.rebuild_menu(locked);
+            }
         }
 
         if next.protected() && state.volume_tick.get() != now.as_secs() / 2 {
@@ -443,7 +627,7 @@ impl Delegate {
             }
             alert
                 .clock
-                .setStringValue(&NSString::from_str(&alert_text(next, &wall, now)));
+                .setStringValue(&NSString::from_str(&alert_text(next, wall, now)));
         }
     }
 
@@ -477,10 +661,6 @@ impl Delegate {
             alert.window.close();
         }
         if next.protected() {
-            if state.confirming_quit.get() {
-                NSApplication::sharedApplication(self.mtm())
-                    .stopModalWithCode(NSModalResponseCancel);
-            }
             self.enforce_volume(now);
         }
         match next {
@@ -639,7 +819,7 @@ impl Delegate {
 
     fn change_timing(&self, change: impl FnOnce(&mut WakeTiming)) {
         let state = self.ivars();
-        if state.phase.get() == Phase::Idle && protection_enabled(&state.prefs) {
+        if state.can_change_timing(!state.locked_alarms(&ZonedDateTime::now()).is_empty()) {
             let mut timing = WakeTiming::load(&state.prefs);
             change(&mut timing);
             timing.save(&state.prefs);
@@ -647,7 +827,7 @@ impl Delegate {
         }
     }
 
-    fn settings_menu(&self) -> Retained<NSMenu> {
+    fn settings_menu(&self, alarms_locked: bool) -> Retained<NSMenu> {
         let state = self.ivars();
         let settings = NSMenu::new(self.mtm());
         settings.setAutoenablesItems(false);
@@ -679,27 +859,42 @@ impl Delegate {
             None,
         );
         item.setState(isize::from(protection));
-        item.setEnabled(idle);
+        item.setEnabled(idle && !alarms_locked);
+
+        let editable = idle && protection;
+        let lock = state.lock_preference();
+        let choices = NSMenu::new(self.mtm());
+        choices.setAutoenablesItems(false);
+        for (option, label) in PreRingLock::OPTIONS {
+            let item = self.item(&choices, label, Some(sel!(setPreRingLock:)), None);
+            item.setTag(option as isize);
+            item.setState(isize::from(option == lock));
+            item.setEnabled(editable && (!alarms_locked || option >= lock));
+        }
+        let item = self.item(&settings, "Lock Alarms Before Ringing", None, None);
+        item.setSubmenu(Some(&choices));
+        item.setEnabled(editable);
 
         let timing = WakeTiming::load(&state.prefs);
-        let editable = idle && protection;
+        let timing_editable = state.can_change_timing(alarms_locked);
         for (title, options, selected, action, enabled) in [
             (
                 "Wake-Up Check Delay",
                 WakeTiming::DELAYS,
                 timing.delay_secs,
                 sel!(setCheckDelay:),
-                editable,
+                timing_editable,
             ),
             (
                 "Wake-Up Check Timeout",
                 WakeTiming::TIMEOUTS,
                 timing.timeout_secs,
                 sel!(setCheckTimeout:),
-                editable && timing.delay_secs != 0,
+                timing_editable && timing.delay_secs != 0,
             ),
         ] {
             let choices = NSMenu::new(self.mtm());
+            choices.setAutoenablesItems(false);
             for &seconds in options {
                 let label = match seconds {
                     0 => "Off".into(),
@@ -709,6 +904,7 @@ impl Delegate {
                 let item = self.item(&choices, &label, Some(action), None);
                 item.setTag(seconds as isize);
                 item.setState(isize::from(seconds == selected));
+                item.setEnabled(enabled);
             }
             let item = self.item(&settings, title, None, None);
             item.setSubmenu(Some(&choices));
@@ -732,6 +928,10 @@ impl Delegate {
     }
 
     fn refresh_menu(&self) {
+        self.rebuild_menu(self.ivars().locked_alarms(&ZonedDateTime::now()));
+    }
+
+    fn rebuild_menu(&self, locked: HashSet<Uuid>) {
         let state = self.ivars();
         let menu = &state.menu;
         let mtm = self.mtm();
@@ -745,12 +945,17 @@ impl Delegate {
         }
         let edit = NSMenu::new(mtm);
         let delete = NSMenu::new(mtm);
+        delete.setAutoenablesItems(false);
         for alarm in sorted {
             let frequency = if alarm.repeats { "daily" } else { "once" };
-            let title = format!("{} · {frequency}", alarm.time());
-            self.item(menu, &title, Some(sel!(toggleAlarm:)), Some(alarm));
+            let is_locked = locked.contains(&alarm.id);
+            let lock_suffix = if is_locked { " · locked" } else { "" };
+            let title = format!("{} · {frequency}{lock_suffix}", alarm.time());
+            self.item(menu, &title, Some(sel!(toggleAlarm:)), Some(alarm))
+                .setEnabled(!is_locked);
             self.item(&edit, &title, Some(sel!(editAlarm:)), Some(alarm));
-            self.item(&delete, &title, Some(sel!(deleteAlarm:)), Some(alarm));
+            self.item(&delete, &title, Some(sel!(deleteAlarm:)), Some(alarm))
+                .setEnabled(!is_locked);
         }
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         self.item(menu, "Add Alarm…", Some(sel!(addAlarm:)), None);
@@ -764,7 +969,7 @@ impl Delegate {
             .setEnabled(state.phase.get() == Phase::Idle);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         self.item(menu, "Settings", None, None)
-            .setSubmenu(Some(&self.settings_menu()));
+            .setSubmenu(Some(&self.settings_menu(!locked.is_empty())));
         self.item(menu, "Help", Some(sel!(openHelp:)), None);
         let quit = unsafe {
             menu.addItemWithTitle_action_keyEquivalent(
@@ -773,7 +978,13 @@ impl Delegate {
                 ns_string!("q"),
             )
         };
-        quit.setEnabled(!state.phase.get().protected());
+        let can_quit = !state.phase.get().protected() && locked.is_empty();
+        quit.setEnabled(can_quit);
+        if !can_quit && state.confirming_quit.get() {
+            NSApplication::sharedApplication(mtm).stopModalWithCode(NSModalResponseCancel);
+        }
+        self.refresh_editor(&locked);
+        state.menu_locks.replace(locked);
     }
 
     fn button(&self, title: &str, action: Sel, frame: NSRect, view: &NSView) -> Retained<NSButton> {
@@ -863,11 +1074,15 @@ impl Delegate {
 
     fn open_editor(&self, alarm: Option<Alarm>) {
         let editors = &self.ivars().editor;
-        if let Some(editor) = editors.borrow().as_ref()
-            && editor.window.isVisible()
-            && editor.original.as_ref().map(|a| a.id) == alarm.as_ref().map(|a| a.id)
-        {
-            self.show_form(&editor.window);
+        let existing = editors
+            .borrow()
+            .as_ref()
+            .filter(|editor| {
+                editor.window.isVisible() && editor.alarm_id() == alarm.as_ref().map(|a| a.id)
+            })
+            .map(|editor| editor.window.clone());
+        if let Some(window) = existing {
+            self.show_form(&window);
             return;
         }
         let editor = self.make_editor(alarm);
@@ -875,7 +1090,28 @@ impl Delegate {
         if let Some(previous) = editors.replace(Some(editor)) {
             previous.window.close();
         }
+        self.refresh_editor(&self.ivars().locked_alarms(&ZonedDateTime::now()));
         self.show_form(&window);
+    }
+
+    fn refresh_editor(&self, locked: &HashSet<Uuid>) {
+        let state = self.ivars();
+        // Updating a focused control can send its AppKit action synchronously.
+        let Some(mut editor) = state.editor.take() else {
+            return;
+        };
+        let saved = editor.alarm_id().and_then(|id| {
+            state
+                .alarms
+                .borrow()
+                .iter()
+                .find(|alarm| alarm.id == id)
+                .cloned()
+        });
+        if let Some(saved) = saved {
+            editor.refresh(&saved, locked.contains(&saved.id));
+        }
+        state.editor.replace(Some(editor));
     }
 
     fn form_window(&self, title: &NSString, height: f64) -> Retained<NSWindow> {
@@ -898,7 +1134,7 @@ impl Delegate {
 
     fn make_editor(&self, original: Option<Alarm>) -> Editor {
         let mtm = self.mtm();
-        let height = if original.is_some() { 226. } else { 174. };
+        let height = if original.is_some() { 276. } else { 174. };
         let window = self.form_window(
             if original.is_some() {
                 ns_string!("Edit Alarm")
@@ -920,9 +1156,7 @@ impl Delegate {
         // The schedule is a wall-clock time. A fixed picker zone makes every HH:mm representable.
         time.setTimeZone(Some(&NSTimeZone::timeZoneForSecondsFromGMT(0)));
         let (hour, minute) = original.as_ref().map_or((7, 30), |a| (a.hour, a.minute));
-        let anchor = date(1970, 1, 1).at(hour as i8, minute as i8, 0, 0);
-        let seconds = Offset::UTC.to_timestamp(anchor).unwrap().as_second();
-        time.setDateValue(&NSDate::dateWithTimeIntervalSince1970(seconds as f64));
+        set_picker_time(&time, hour, minute);
         view.addSubview(&time);
         let checkbox = |title: &NSString, y, checked| {
             let button =
@@ -942,24 +1176,38 @@ impl Delegate {
             height - 110.,
             original.as_ref().is_none_or(|a| a.enabled),
         );
-        if let Some(alarm) = &original {
-            let last_fired = alarm
-                .last_fired
-                .map_or_else(|| "Never".into(), |d| d.to_string());
-            let details =
-                NSString::from_str(&format!("Last fired: {last_fired}\nID: {}", alarm.id));
-            let label = NSTextField::wrappingLabelWithString(&details, mtm);
+        let editing = original.map(|alarm| {
+            let fields: [&NSControl; 3] = [&time, &daily, &enabled];
+            for field in fields {
+                unsafe {
+                    field.setTarget(Some(self));
+                    field.setAction(Some(sel!(editorFieldChanged:)));
+                }
+            }
+            let label = NSTextField::wrappingLabelWithString(&alarm_details(&alarm), mtm);
             label.setFont(Some(&NSFont::systemFontOfSize(11.)));
             label.setTextColor(Some(&NSColor::secondaryLabelColor()));
             label.setSelectable(true);
-            label.setFrame(rect(24., 62., 292., 34.));
+            label.setFrame(rect(24., 112., 292., 34.));
             view.addSubview(&label);
-        }
-        let action = if original.is_some() { "Save" } else { "Add" };
+
+            let message = NSTextField::wrappingLabelWithString(ns_string!(""), mtm);
+            message.setFrame(rect(24., 58., 292., 46.));
+            view.addSubview(&message);
+            EditedAlarm {
+                saved: alarm,
+                draft_time: None,
+                draft_enabled: None,
+                draft_repeats: None,
+                details: label,
+                message,
+            }
+        });
+        let action = if editing.is_some() { "Save" } else { "Add" };
         let save = self.button(action, sel!(saveAlarm:), rect(198., 16., 118., 32.), &view);
         save.setKeyEquivalent(ns_string!("\r"));
         Editor {
-            original,
+            editing,
             window,
             time,
             daily,
@@ -974,7 +1222,7 @@ pub fn run(prefs: Retained<NSUserDefaults>) -> Result<(), String> {
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     let delegate = Delegate::new(mtm, prefs).inspect_err(|message| {
         app.finishLaunching();
-        let alert = NSAlert::new(mtm);
+        let alert = app_alert(&app);
         alert.setMessageText(ns_string!("NoSleep couldn't start"));
         alert.setInformativeText(&NSString::from_str(message));
         alert.addButtonWithTitle(ns_string!("Quit"));
