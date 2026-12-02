@@ -61,3 +61,8 @@ make check
 ```
 
 `make check-fix` applies automatic fixes.
+
+## Credits
+
+Andrii Drozdenko's [MacAlarm](https://github.com/adrozdenko/mac-alarm) inspired NoSleep. MacAlarm is
+available under the [MIT License](https://github.com/adrozdenko/mac-alarm/blob/main/LICENSE).
