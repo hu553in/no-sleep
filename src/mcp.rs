@@ -1,4 +1,4 @@
-use std::{io, net::Ipv4Addr, num::NonZeroU16};
+use std::{io, net::Ipv4Addr};
 
 use dispatch2::DispatchQueue;
 use objc2::{DefinedClass, MainThreadMarker};
@@ -21,7 +21,6 @@ use crate::{
     alarm::{Alarm, UpdateAlarm, validate_time},
 };
 
-pub const DEFAULT_PORT: NonZeroU16 = NonZeroU16::new(7521).unwrap();
 pub const PATH: &str = "/mcp";
 
 #[derive(Deserialize, JsonSchema)]
@@ -153,15 +152,13 @@ impl AlarmTools {
 #[tool_handler(name = "NoSleep")]
 impl ServerHandler for AlarmTools {}
 
-pub fn start(port: NonZeroU16) -> io::Result<tokio::runtime::Runtime> {
+pub fn start(port: u16) -> io::Result<(u16, tokio::runtime::Runtime)> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()?;
-    let listener = runtime.block_on(tokio::net::TcpListener::bind((
-        Ipv4Addr::LOCALHOST,
-        port.get(),
-    )))?;
+    let listener = runtime.block_on(tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)))?;
+    let port = listener.local_addr()?.port();
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)
@@ -177,7 +174,7 @@ pub fn start(port: NonZeroU16) -> io::Result<tokio::runtime::Runtime> {
     runtime.spawn(
         axum::serve(listener, axum::Router::new().route_service(PATH, service)).into_future(),
     );
-    Ok(runtime)
+    Ok((port, runtime))
 }
 
 #[cfg(test)]

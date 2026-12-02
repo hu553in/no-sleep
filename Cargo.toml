@@ -77,6 +77,11 @@ name = "mcp-test-app"
 path = "tests/support/app.rs"
 
 [dev-dependencies]
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "block2",
+  "NSOperation",
+] }
 escargot = "1"
 tempfile = "3"
 reqwest = { version = "0.13", default-features = false }
@@ -84,4 +89,4 @@ rmcp = { version = "3.12", default-features = false, features = [
   "client",
   "transport-streamable-http-client-reqwest",
 ] }
-tokio = { version = "1", features = ["macros", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "process", "time"] }

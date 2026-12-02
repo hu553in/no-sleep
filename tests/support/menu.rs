@@ -1,6 +1,3 @@
-use std::{panic::catch_unwind, path::PathBuf, process};
-
-use dispatch2::DispatchQueue;
 use jiff::{Timestamp, tz::Offset};
 use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
@@ -10,9 +7,7 @@ use objc2_foundation::{NSData, NSString, NSUserDefaults, ns_string};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-pub fn schedule_check(directory: PathBuf, prefs: &NSUserDefaults) {
-    // Bound the child even if AppKit never reaches its event loop.
-    unsafe { libc::alarm(10) };
+pub fn seed_alarm(prefs: &NSUserDefaults) -> Uuid {
     let id = Uuid::new_v4();
     let hour = (Offset::UTC.to_datetime(Timestamp::now()).hour() + 3) % 24;
     let schedule =
@@ -20,16 +15,10 @@ pub fn schedule_check(directory: PathBuf, prefs: &NSUserDefaults) {
     let data = NSData::with_bytes(&serde_json::to_vec(&schedule).unwrap());
     unsafe { prefs.setObject_forKey(Some(&data), ns_string!("alarms")) };
 
-    DispatchQueue::main().exec_async(move || {
-        let result = catch_unwind(|| {
-            check_actions(&super::support::preferences(&directory), id);
-            println!("Menu checks passed");
-        });
-        process::exit(i32::from(result.is_err()));
-    });
+    id
 }
 
-fn check_actions(prefs: &NSUserDefaults, id: Uuid) {
+pub fn check_actions(prefs: &NSUserDefaults, id: Uuid) {
     let mtm = MainThreadMarker::new().unwrap();
     let app = NSApplication::sharedApplication(mtm);
     let delegate = app.delegate().unwrap();

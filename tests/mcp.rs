@@ -1,9 +1,4 @@
-use std::{
-    net::{Ipv4Addr, TcpListener},
-    path::Path,
-    process::{Child, Command, Stdio},
-    time::Duration,
-};
+use std::{num::NonZeroU16, path::Path, process::Stdio, time::Duration};
 
 use jiff::{Timestamp, tz::Offset};
 use rmcp::{
@@ -14,36 +9,39 @@ use rmcp::{
     },
 };
 use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::Command,
+    time::timeout,
+};
 use uuid::Uuid;
 
-struct TestApp(Child);
-
-impl Drop for TestApp {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
+// A watchdog for a hung native process, including a cold AppKit launch on a hosted runner.
+const APP_TIMEOUT: Duration = Duration::from_secs(90);
 
 fn test_app(directory: &Path) -> Command {
-    let mut command = escargot::CargoBuild::new()
+    let binary = escargot::CargoBuild::new()
         .example("mcp-test-app")
         .current_release()
         .arg("--locked")
         .run()
-        .unwrap()
-        .command();
-    command.arg(directory).env("TZ", "UTC");
+        .unwrap();
+    let mut command = Command::from(binary.command());
+    command.arg(directory).env("TZ", "UTC").kill_on_drop(true);
     command
 }
 
-#[test]
-fn menu_actions_respect_alarm_intent_and_protection() {
+#[tokio::test]
+async fn menu_actions_respect_alarm_intent_and_protection() {
     let directory = tempfile::tempdir().unwrap();
-    let output = test_app(directory.path())
+    let app = test_app(directory.path())
         .args(["--check-menu", "-mcpDisabled", "YES"])
-        .stderr(Stdio::inherit())
-        .output()
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let output = timeout(APP_TIMEOUT, app.wait_with_output())
+        .await
+        .expect("AppKit did not finish the menu checks")
         .unwrap();
     assert!(
         output.status.success(),
@@ -59,46 +57,35 @@ fn menu_actions_respect_alarm_intent_and_protection() {
 #[tokio::test]
 async fn alarm_tools_manage_the_running_apps_schedule() {
     let directory = tempfile::tempdir().unwrap();
-    let mut command = test_app(directory.path());
-    let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let app = TestApp(
-        command
-            .args([
-                "-mcpPort",
-                &port.to_string(),
-                "-mcpDisabled",
-                "NO",
-                "-alarmProtectionDisabled",
-                "NO",
-                "-preRingLockSeconds",
-                "43200",
-            ])
-            .spawn()
-            .unwrap(),
-    );
-    // A different local server may have claimed the port between bind and launch.
-    tokio::time::timeout(Duration::from_secs(10), async {
-        let pid = app.0.id().to_string();
-        let address = format!("-i4TCP@127.0.0.1:{port}");
-        while !Command::new("/usr/sbin/lsof")
-            .args(["-nP", "-a", "-p", &pid, &address, "-sTCP:LISTEN", "-t"])
-            .output()
-            .unwrap()
-            .status
-            .success()
-        {
-            tokio::time::sleep(Duration::from_millis(40)).await;
+    let mut app = test_app(directory.path())
+        .args([
+            "-mcpDisabled",
+            "NO",
+            "-alarmProtectionDisabled",
+            "NO",
+            "-preRingLockSeconds",
+            "43200",
+        ])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = BufReader::new(app.stdout.take().unwrap()).lines();
+    let port = timeout(APP_TIMEOUT, async {
+        match stdout.next_line().await.unwrap() {
+            Some(port) => port,
+            None => panic!(
+                "test app exited before reporting its port: {}",
+                app.wait().await.unwrap()
+            ),
         }
     })
     .await
-    .expect("test app did not bind its port");
-    tokio::time::timeout(Duration::from_secs(10), exercise_tools(port))
+    .expect("AppKit did not report MCP readiness");
+    let port: NonZeroU16 = port.parse().expect("test app did not bind an MCP port");
+    timeout(APP_TIMEOUT, exercise_tools(port.get()))
         .await
-        .expect("MCP client timed out");
+        .expect("MCP client timed out after AppKit reported readiness");
+    app.kill().await.unwrap();
 }
 
 async fn exercise_tools(port: u16) {

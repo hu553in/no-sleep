@@ -179,17 +179,25 @@ impl Phase {
     }
 
     pub fn persist_after(self, previous: Self, prefs: &NSUserDefaults, now: Duration) {
+        self.persist_after_with_clock(previous, prefs, now, || {
+            (boot_session(), NSDate::now().timeIntervalSince1970())
+        });
+    }
+
+    fn persist_after_with_clock(
+        self,
+        previous: Self,
+        prefs: &NSUserDefaults,
+        now: Duration,
+        clock: impl FnOnce() -> (Option<Uuid>, f64),
+    ) {
         match self.check() {
             None => prefs.removeObjectForKey(ns_string!("wakeCheckAt")),
             Some(check)
                 if matches!(previous, Self::Ringing(_)) && previous.check() != Some(check) =>
             {
-                check.store(
-                    prefs,
-                    boot_session(),
-                    now,
-                    NSDate::now().timeIntervalSince1970(),
-                );
+                let (boot, unix_now) = clock();
+                check.store(prefs, boot, now, unix_now);
             }
             Some(_) => {}
         }

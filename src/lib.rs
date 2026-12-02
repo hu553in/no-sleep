@@ -131,6 +131,7 @@ struct PortDialog {
 }
 
 struct App {
+    default_mcp_port: u16,
     prefs: Retained<NSUserDefaults>,
     alarms: RefCell<Vec<Alarm>>,
     phase: Cell<Phase>,
@@ -335,7 +336,7 @@ define_class!(
         fn use_mcp_port(&self, _: &NSButton) {
             let Some(dialog) = self.ivars().port_dialog.get() else { return };
             match dialog.port.stringValue().to_string().trim().parse::<NonZeroU16>() {
-                Ok(port) => self.start_mcp(port),
+                Ok(port) => self.start_mcp(port.get()),
                 Err(_) => {
                     dialog.message.setStringValue(ns_string!("Enter a port number from 1 to 65535."));
                     unsafe { dialog.port.selectText(None); }
@@ -476,6 +477,7 @@ impl Delegate {
     fn new(
         mtm: MainThreadMarker,
         prefs: Retained<NSUserDefaults>,
+        default_mcp_port: u16,
     ) -> Result<Retained<Self>, String> {
         let (alarms, assigned_ids) = match prefs.objectForKey(ns_string!("alarms")) {
             Some(data) => data
@@ -497,6 +499,7 @@ impl Delegate {
         sound.setLoops(true);
         sound.setVolume(1.0);
         let this = Self::alloc(mtm).set_ivars(App {
+            default_mcp_port,
             prefs,
             alarms: alarms.into(),
             phase: Cell::new(Phase::Idle),
@@ -740,21 +743,21 @@ impl Delegate {
         }
     }
 
-    fn mcp_port(&self) -> NonZeroU16 {
+    fn mcp_port(&self) -> u16 {
         u16::try_from(self.ivars().prefs.integerForKey(ns_string!("mcpPort")))
             .ok()
             .and_then(NonZeroU16::new)
-            .unwrap_or(mcp::DEFAULT_PORT)
+            .map_or(self.ivars().default_mcp_port, NonZeroU16::get)
     }
 
-    fn start_mcp(&self, port: NonZeroU16) {
+    fn start_mcp(&self, port: u16) {
         let state = self.ivars();
         match mcp::start(port) {
-            Ok(server) => {
+            Ok((port, server)) => {
                 *state.mcp.borrow_mut() = Some(server);
                 state
                     .prefs
-                    .setInteger_forKey(port.get() as isize, ns_string!("mcpPort"));
+                    .setInteger_forKey(port as isize, ns_string!("mcpPort"));
                 state.prefs.setBool_forKey(false, ns_string!("mcpDisabled"));
                 if let Some(dialog) = state.port_dialog.get() {
                     dialog.window.close();
@@ -1216,11 +1219,11 @@ impl Delegate {
     }
 }
 
-pub fn run(prefs: Retained<NSUserDefaults>) -> Result<(), String> {
+pub fn run(prefs: Retained<NSUserDefaults>, default_mcp_port: u16) -> Result<(), String> {
     let mtm = MainThreadMarker::new().expect("AppKit runs on the main thread");
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-    let delegate = Delegate::new(mtm, prefs).inspect_err(|message| {
+    let delegate = Delegate::new(mtm, prefs, default_mcp_port).inspect_err(|message| {
         app.finishLaunching();
         let alert = app_alert(&app);
         alert.setMessageText(ns_string!("NoSleep couldn't start"));

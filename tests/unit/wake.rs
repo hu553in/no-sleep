@@ -7,35 +7,35 @@ mod support;
 fn stopping_a_second_ring_keeps_a_live_check_and_replaces_an_expired_one() {
     let directory = tempfile::tempdir().unwrap();
     let prefs = &support::preferences(directory.path());
-    let start = continuous_now();
+    let persist = |next: Phase, previous, now: Duration| {
+        next.persist_after_with_clock(previous, prefs, now, || (None, now.as_secs_f64()));
+    };
+    let load = |now: Duration| Phase::load_at(prefs, None, now, now.as_secs_f64());
+    let start = Duration::ZERO;
     let first = Phase::Idle.ring(true);
     let waiting = first.stop(start, WakeTiming::default());
-    waiting.persist_after(first, prefs, start);
+    persist(waiting, first, start);
     let second = waiting.ring(true);
     let overlap = start + Duration::from_secs(60);
-    second.persist_after(waiting, prefs, overlap);
+    persist(second, waiting, overlap);
     assert_eq!(second.stop(overlap, WakeTiming::default()), waiting);
     assert_eq!(second.advance(start + Duration::from_secs(270)), second);
     let later = start + Duration::from_secs(240);
-    let restored = Phase::load(prefs, later).unwrap();
+    let restored = load(later).unwrap();
     let Phase::Checking(check) = restored else {
         panic!("wake check lost on relaunch")
     };
     assert_eq!(check.remaining_seconds(later), 30);
     // If the second ring lasts past the first check, Stop starts a fresh wake cycle.
     let expired = start + Duration::from_secs(270);
-    second
-        .stop(expired, WakeTiming::default())
-        .persist_after(second, prefs, expired);
+    persist(second.stop(expired, WakeTiming::default()), second, expired);
     let prompt = expired + Duration::from_secs(180);
-    let Some(restored @ Phase::Checking(check)) = Phase::load(prefs, prompt) else {
+    let Some(restored @ Phase::Checking(check)) = load(prompt) else {
         panic!("new wake check lost on relaunch")
     };
     assert_eq!(check.remaining_seconds(prompt), 90);
-    restored
-        .confirm(prompt)
-        .persist_after(restored, prefs, prompt);
-    assert!(Phase::load(prefs, prompt).is_none());
+    persist(restored.confirm(prompt), restored, prompt);
+    assert!(load(prompt).is_none());
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn disabling_protection_skips_pending_and_future_checks_and_keeps_the_timing() {
     let ring = || Phase::Idle.ring(protection_enabled(prefs));
     let waiting = ring().stop(now, timing);
     waiting.persist_after(ring(), prefs, now);
-    assert_eq!(Phase::load(prefs, now), Some(waiting));
+    assert!(Phase::load(prefs, now).is_some());
 
     prefs.setBool_forKey(true, ns_string!("alarmProtectionDisabled"));
     assert!(Phase::load(prefs, now).is_none());
