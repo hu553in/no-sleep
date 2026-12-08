@@ -2,6 +2,8 @@
 name = "no-sleep"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+publish = false
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
@@ -51,6 +53,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
   "NSRange",
   "NSData",
   "NSDate",
+  "NSError",
   "NSGeometry",
   "NSNotification",
   "NSRunLoop",
@@ -59,6 +62,12 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
   "NSTimer",
   "NSURL",
   "NSUserDefaults",
+] }
+objc2-service-management = { version = "0.3", default-features = false, features = [
+  "std",
+  "objc2",
+  "objc2-foundation",
+  "SMAppService",
 ] }
 rmcp = { version = "3.12", default-features = false, features = [
   "macros",

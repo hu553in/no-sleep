@@ -27,6 +27,10 @@ check-hooks:
 check-vulns:
 	env -u GIT_INDEX_FILE cargo audit
 
+.PHONY: check-licenses
+check-licenses:
+	cargo about generate --locked --fail --target "$$(rustc --print host-tuple)" -o /dev/null about.hbs
+
 .PHONY: test
 test:
 	cargo test --locked
@@ -36,7 +40,7 @@ check-workflows:
 	$(ACTIONLINT)
 
 .PHONY: check
-check: lint check-hooks check-vulns test check-workflows
+check: lint check-hooks check-vulns check-licenses test check-workflows
 
 .PHONY: check-fix
 check-fix: lint-fix

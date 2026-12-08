@@ -26,7 +26,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - run: brew install cargo-audit shfmt
+      - run: brew install cargo-audit cargo-about shfmt
       - run: make check build
       - name: Package app archive
         run: |

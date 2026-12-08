@@ -23,6 +23,8 @@ plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Inf
 plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 install -m 644 AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+install -m 644 LICENSE "$app/Contents/Resources/LICENSE"
+cargo about generate --locked --fail --target "$target" -o "$app/Contents/Resources/THIRD_PARTY_LICENSES.txt" about.hbs
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 rm -rf NoSleep.app

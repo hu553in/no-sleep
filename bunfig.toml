@@ -3,6 +3,7 @@ arrowParens = "avoid"
 bracketSameLine = false
 bracketSpacing = true
 endOfLine = "lf"
+ignorePatterns = ["about.hbs"]
 jsxSingleQuote = true
 printWidth = 100
 proseWrap = "always"

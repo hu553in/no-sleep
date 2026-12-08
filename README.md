@@ -14,7 +14,8 @@ brew install --cask hu553in/tap/no-sleep
 
 Or download `NoSleep-macos-arm64.zip` from a
 [release](https://github.com/hu553in/no-sleep/releases), or build from source on macOS 13 or later
-with the Xcode Command Line Tools and [stable Rust](https://www.rust-lang.org/tools/install):
+with the Xcode Command Line Tools, [stable Rust](https://www.rust-lang.org/tools/install), and
+[cargo-about](https://github.com/EmbarkStudios/cargo-about):
 
 ```sh
 git clone https://github.com/hu553in/no-sleep.git
@@ -24,7 +25,8 @@ make build
 
 For manual installs, move `NoSleep.app` to **Applications**. Open it and choose **Add Alarm** from
 the menu bar to set a one-time or daily alarm. Keep NoSleep running and your Mac awake for alarms to
-ring.
+ring. Use **Settings → Launch at Login** (off by default) to start NoSleep automatically when you
+log in.
 
 NoSleep is ad hoc signed and not notarized. If macOS blocks it, remove the download quarantine and
 open it again:
@@ -63,7 +65,7 @@ With Bun and Homebrew installed, run the following to set up the checks and Git 
 
 ```sh
 rustup component add rustfmt clippy
-brew install cargo-audit shfmt
+brew install cargo-audit cargo-about shfmt
 bunx lefthook install
 make check
 ```
@@ -87,3 +89,8 @@ Actions secret with **Contents** and **Pull requests** read/write access on that
 
 Andrii Drozdenko's [MacAlarm](https://github.com/adrozdenko/mac-alarm) inspired NoSleep. MacAlarm is
 available under the [MIT License](https://github.com/adrozdenko/mac-alarm/blob/main/LICENSE).
+
+## License
+
+[MIT](LICENSE). Packaged apps include `LICENSE` and `THIRD_PARTY_LICENSES.txt` in
+`Contents/Resources`.

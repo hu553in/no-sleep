@@ -17,8 +17,11 @@ use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
+use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use uuid::Uuid;
 use wake::{Phase, WakeTiming, continuous_now, protection_enabled};
+
+const LAUNCH_AT_LOGIN_TITLE: &str = "Launch at Login";
 
 struct AlarmWindow {
     window: Retained<NSWindow>,
@@ -279,6 +282,15 @@ define_class!(
         }
     }
 
+    unsafe impl NSMenuDelegate for Delegate {
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, menu: &NSMenu) {
+            if let Some(item) = menu.itemWithTitle(&NSString::from_str(LAUNCH_AT_LOGIN_TITLE)) {
+                item.setState(isize::from(launch_at_login_enabled()));
+            }
+        }
+    }
+
     impl Delegate {
         #[unsafe(method(tick:))]
         fn tick(&self, _: &NSTimer) { self.update(false); }
@@ -314,6 +326,21 @@ define_class!(
             let state = self.ivars();
             if state.phase.get() == Phase::Idle {
                 self.enter(Phase::Idle.ring(protection_enabled(&state.prefs)), continuous_now());
+            }
+        }
+
+        #[unsafe(method(toggleLaunchAtLogin:))]
+        fn toggle_launch_at_login(&self, item: &NSMenuItem) {
+            if self.ivars().alert.borrow().is_some() {
+                return;
+            }
+            if let Err(error) = set_launch_at_login(item.state() == 0) {
+                let alert = app_alert(&NSApplication::sharedApplication(self.mtm()));
+                alert.setMessageText(ns_string!("Could not update Launch at Login"));
+                alert.setInformativeText(&NSString::from_str(&error));
+                alert.addButtonWithTitle(ns_string!("OK"));
+                show(&alert.window());
+                alert.runModal();
             }
         }
 
@@ -439,6 +466,68 @@ define_class!(
         }
     }
 );
+
+fn launch_at_login_enabled() -> bool {
+    unsafe { SMAppService::mainAppService().status() == SMAppServiceStatus::Enabled }
+}
+
+fn apply_launch_at_login(
+    enabled: bool,
+    mut status: impl FnMut() -> SMAppServiceStatus,
+    register: impl FnOnce() -> Result<(), String>,
+    unregister: impl FnOnce() -> Result<(), String>,
+    open_settings: impl FnOnce(),
+) -> Result<(), String> {
+    let mut current = status();
+    if enabled {
+        let result = if matches!(
+            current,
+            SMAppServiceStatus::Enabled | SMAppServiceStatus::RequiresApproval
+        ) {
+            Ok(())
+        } else {
+            let res = register();
+            current = status();
+            res
+        };
+        match current {
+            SMAppServiceStatus::Enabled => Ok(()),
+            SMAppServiceStatus::RequiresApproval => {
+                open_settings();
+                Ok(())
+            }
+            _ => result,
+        }
+    } else {
+        if current == SMAppServiceStatus::NotRegistered {
+            return Ok(());
+        }
+        unregister().or_else(|err| {
+            if status() == SMAppServiceStatus::NotRegistered {
+                Ok(())
+            } else {
+                Err(err)
+            }
+        })
+    }
+}
+
+fn set_launch_at_login(enabled: bool) -> Result<(), String> {
+    let service = unsafe { SMAppService::mainAppService() };
+    apply_launch_at_login(
+        enabled,
+        || unsafe { service.status() },
+        || {
+            unsafe { service.registerAndReturnError() }
+                .map_err(|err| err.localizedDescription().to_string())
+        },
+        || {
+            unsafe { service.unregisterAndReturnError() }
+                .map_err(|err| err.localizedDescription().to_string())
+        },
+        || unsafe { SMAppService::openSystemSettingsLoginItems() },
+    )
+}
 
 fn app_alert(app: &NSApplication) -> Retained<NSAlert> {
     let alert = NSAlert::new(app.mtm());
@@ -834,6 +923,15 @@ impl Delegate {
         let state = self.ivars();
         let settings = NSMenu::new(self.mtm());
         settings.setAutoenablesItems(false);
+        settings.setDelegate(Some(ProtocolObject::from_ref(self)));
+
+        let launch_item = self.item(
+            &settings,
+            LAUNCH_AT_LOGIN_TITLE,
+            Some(sel!(toggleLaunchAtLogin:)),
+            None,
+        );
+        launch_item.setEnabled(state.alert.borrow().is_none());
 
         let address = format!(":{}{}", self.mcp_port(), mcp::PATH);
         let title = format!("MCP Server  {address}");
@@ -1068,6 +1166,11 @@ impl Delegate {
         } else {
             ns_string!("Wake-Up Check")
         });
+        let app = NSApplication::sharedApplication(mtm);
+        // A running modal blocks the alarm's Stop button; abortModal throws an ObjC exception across Rust frames.
+        if app.modalWindow().is_some() {
+            app.stopModalWithCode(NSModalResponseCancel);
+        }
         show(&window);
         self.ivars().alert.replace(Some(AlarmWindow {
             window: Retained::into_super(window),
@@ -1236,3 +1339,7 @@ pub fn run(prefs: Retained<NSUserDefaults>, default_mcp_port: u16) -> Result<(),
     app.run();
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/lib.rs"]
+mod tests;
