@@ -1,0 +1,10 @@
+git:
+  requireBranch: main
+  tagName: 'v${version}'
+  tagAnnotation: 'v${version}'
+  commitMessage: 'chore(release): v${version}'
+
+npm: false
+
+hooks:
+  after:bump: cargo set-version '${version}'

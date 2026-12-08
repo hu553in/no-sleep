@@ -6,8 +6,15 @@ after you press **Stop**, it pings and asks **Are you awake?** If you miss the 9
 
 ## Install
 
-On macOS 13 or later, install the Xcode Command Line Tools and
-[stable Rust](https://www.rust-lang.org/tools/install). Then download and build NoSleep:
+Install on Apple Silicon (macOS 13 or later) with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask hu553in/tap/no-sleep
+```
+
+Or download `NoSleep-macos-arm64.zip` from a
+[release](https://github.com/hu553in/no-sleep/releases), or build from source on macOS 13 or later
+with the Xcode Command Line Tools and [stable Rust](https://www.rust-lang.org/tools/install):
 
 ```sh
 git clone https://github.com/hu553in/no-sleep.git
@@ -15,14 +22,15 @@ cd no-sleep
 make build
 ```
 
-Move `NoSleep.app` to **Applications** and open it. Choose **Add Alarm** from the menu bar to set a
-one-time or daily alarm. Keep NoSleep running and your Mac awake for alarms to ring.
+For manual installs, move `NoSleep.app` to **Applications**. Open it and choose **Add Alarm** from
+the menu bar to set a one-time or daily alarm. Keep NoSleep running and your Mac awake for alarms to
+ring.
 
-NoSleep is ad hoc signed and not notarized. If macOS blocks it after you move it to
-**Applications**, run this command in Terminal and open it again.
+NoSleep is ad hoc signed and not notarized. If macOS blocks it, remove the download quarantine and
+open it again:
 
 ```sh
-xattr -cr /Applications/NoSleep.app
+xattr -dr com.apple.quarantine /Applications/NoSleep.app
 ```
 
 ## Alarm settings
@@ -61,6 +69,19 @@ make check
 ```
 
 `make check-fix` applies automatic fixes.
+
+### Releases
+
+From a clean `main` checkout with `cargo-edit` (`cargo set-version`) and Node.js installed:
+
+```sh
+make release-patch
+```
+
+Use `make release-minor` or `make release-major` for a larger bump. Pushing the tag triggers CI to
+publish the release ZIP and open a cask update PR in
+[`hu553in/homebrew-tap`](https://github.com/hu553in/homebrew-tap) (requires the `HOMEBREW_TAP_TOKEN`
+Actions secret with **Contents** and **Pull requests** read/write access on that repo).
 
 ## Credits
 

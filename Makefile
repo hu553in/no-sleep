@@ -1,6 +1,7 @@
 .DEFAULT_GOAL := check
 
 ACTIONLINT := bunx --minimum-release-age 259200 github-actionlint
+RELEASE_IT := bunx --minimum-release-age 259200 release-it
 SHELLCHECK := bunx --minimum-release-age 259200 shellcheck
 
 .PHONY: lint
@@ -44,3 +45,15 @@ check-fix: lint-fix
 .PHONY: build
 build:
 	./build.sh
+
+.PHONY: release-patch
+release-patch:
+	$(RELEASE_IT) patch
+
+.PHONY: release-minor
+release-minor:
+	$(RELEASE_IT) minor
+
+.PHONY: release-major
+release-major:
+	$(RELEASE_IT) major
