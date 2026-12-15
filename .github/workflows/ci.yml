@@ -51,7 +51,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: release-notes
-        uses: hu553in/common-things/.github/actions/release-notes@main
+        uses: hu553in/repo-ops/.github/actions/release-notes@main
       - uses: actions/download-artifact@v8
         with:
           name: NoSleep-macos-arm64.zip
