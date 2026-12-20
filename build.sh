@@ -1,11 +1,11 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
 
 version=$(cargo metadata --locked --no-deps --format-version 1 | plutil -extract packages.0.version raw -)
 if [[ "${GITHUB_REF_TYPE:-}" == tag && "${GITHUB_REF_NAME:-}" != "v$version" ]]; then
-	printf 'Release tag %s must match Cargo.toml version v%s.\n' "${GITHUB_REF_NAME:-}" "$version" >&2
-	exit 1
+  printf 'Release tag %s must match Cargo.toml version v%s.\n' "${GITHUB_REF_NAME:-}" "$version" >&2
+  exit 1
 fi
 
 MACOSX_DEPLOYMENT_TARGET=$(plutil -extract LSMinimumSystemVersion raw Info.plist)

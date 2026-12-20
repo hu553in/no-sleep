@@ -1,8 +1,8 @@
 .DEFAULT_GOAL := check
 
-ACTIONLINT := bunx --minimum-release-age 259200 github-actionlint
-RELEASE_IT := bunx --minimum-release-age 259200 release-it
-SHELLCHECK := bunx --minimum-release-age 259200 shellcheck
+SHELL := /bin/bash -euo pipefail
+
+RELEASE_IT := bunx --minimum-release-age 3d release-it
 
 .PHONY: lint
 lint:
@@ -10,18 +10,16 @@ lint:
 	cargo fmt --all -- --check
 	cargo clippy --locked --all-targets -- -D warnings
 	plutil -lint -s Info.plist
+	plutil -convert xml1 -o - Info.plist | diff -u Info.plist -
 	shfmt -d build.sh
-	$(SHELLCHECK) build.sh
+	shellcheck build.sh
 
 .PHONY: lint-fix
 lint-fix:
 	bun fmt
 	cargo fmt --all
+	plutil -convert xml1 Info.plist
 	shfmt -w build.sh
-
-.PHONY: check-hooks
-check-hooks:
-	bunx --minimum-release-age 259200 lefthook validate
 
 .PHONY: check-vulns
 check-vulns:
@@ -35,12 +33,17 @@ check-licenses:
 test:
 	cargo test --locked
 
-.PHONY: check-workflows
-check-workflows:
-	$(ACTIONLINT)
+.PHONY: check-static
+check-static: lint
+	lefthook validate
+	actionlint
+
+.PHONY: check-static-fix
+check-static-fix: lint-fix
+	$(MAKE) check-static
 
 .PHONY: check
-check: lint check-hooks check-vulns check-licenses test check-workflows
+check: check-static check-vulns check-licenses test
 
 .PHONY: check-fix
 check-fix: lint-fix

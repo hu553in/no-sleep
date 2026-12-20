@@ -23,10 +23,17 @@ jobs:
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - run: brew install cargo-audit cargo-about shfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: hu553in/repo-ops/.github/actions/setup-tools@main
+        with:
+          lefthook: 'true'
+          shfmt: 'true'
+      - run: brew install cargo-audit cargo-about
       - run: make check build
       - name: Package app archive
         run: |
@@ -35,12 +42,15 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent NoSleep.app dist/NoSleep-macos-arm64.zip
       - uses: actions/upload-artifact@v7
         with:
+          name: NoSleep-macos-arm64.zip
           path: dist/NoSleep-macos-arm64.zip
           if-no-files-found: error
+          overwrite: true
+          retention-days: 14
           archive: false
 
   release:
-    needs: [check]
+    needs: check
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -64,35 +74,12 @@ jobs:
           files: dist/NoSleep-macos-arm64.zip
 
   homebrew:
-    name: Homebrew
     needs: release
     if: github.ref_type == 'tag'
     runs-on: macos-26
-    permissions:
-      contents: read
+    permissions: {}
     steps:
-      - uses: Homebrew/actions/setup-homebrew@2026.11.23.1
-      - id: git-setup
-        uses: Homebrew/actions/git-user-config@2026.11.23.1
-      - name: Bump Homebrew cask
-        env:
-          HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          HOMEBREW_GIT_COMMITTER_EMAIL: ${{ steps.git-setup.outputs.email }}
-          HOMEBREW_GIT_COMMITTER_NAME: ${{ steps.git-setup.outputs.name }}
-        run: |
-          : "${HOMEBREW_GITHUB_API_TOKEN:?Set the HOMEBREW_TAP_TOKEN repository secret}"
-          brew tap hu553in/tap
-          brew trust --cask hu553in/tap/no-sleep
-          brew bump --no-fork --open-pr --cask hu553in/tap/no-sleep
-
-      - name: Assign update pull requests
-        if: ${{ !cancelled() }}
-        env:
-          GH_REPO: hu553in/homebrew-tap
-          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: |
-          pull_requests="$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" \
-            --jq '.[] | select(.head.ref | startswith("bump-")) | .number')"
-          for pull_request in $pull_requests; do
-            gh pr edit "$pull_request" --add-assignee "${GH_REPO%%/*}"
-          done
+      - uses: hu553in/repo-ops/.github/actions/bump-homebrew-cask@main
+        with:
+          cask: hu553in/tap/no-sleep
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}

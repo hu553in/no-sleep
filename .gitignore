@@ -1,7 +1,11 @@
 /target/
 /NoSleep.app/
+dist/
 .DS_Store
 Thumbs.db
+.env*
+!.env.example
+!.env.example.*
 .vscode/
 .idea/
 *.iml

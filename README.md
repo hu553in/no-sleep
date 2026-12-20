@@ -1,5 +1,7 @@
 # NoSleep
 
+[![CI](https://github.com/hu553in/no-sleep/actions/workflows/ci.yml/badge.svg)](https://github.com/hu553in/no-sleep/actions/workflows/ci.yml)
+
 NoSleep is a macOS menu bar alarm that checks whether you stayed awake. By default, three minutes
 after you press **Stop**, it pings and asks **Are you awake?** If you miss the 90-second check, the
 520 Hz alarm rings again.
@@ -8,7 +10,7 @@ after you press **Stop**, it pings and asks **Are you awake?** If you miss the 9
 
 Install on Apple Silicon (macOS 13 or later) with [Homebrew](https://brew.sh):
 
-```sh
+```bash
 brew install --cask hu553in/tap/no-sleep
 ```
 
@@ -17,7 +19,7 @@ Or download `NoSleep-macos-arm64.zip` from a
 with the Xcode Command Line Tools, [stable Rust](https://www.rust-lang.org/tools/install), and
 [cargo-about](https://github.com/EmbarkStudios/cargo-about):
 
-```sh
+```bash
 git clone https://github.com/hu553in/no-sleep.git
 cd no-sleep
 make build
@@ -25,13 +27,13 @@ make build
 
 For manual installs, move `NoSleep.app` to **Applications**. Open it and choose **Add Alarm** from
 the menu bar to set a one-time or daily alarm. Keep NoSleep running and your Mac awake for alarms to
-ring. Use **Settings → Launch at Login** (off by default) to start NoSleep automatically when you
+ring. Use **Settings -> Launch at Login** (off by default) to start NoSleep automatically when you
 log in.
 
 NoSleep is ad hoc signed and not notarized. If macOS blocks it, remove the download quarantine and
 open it again:
 
-```sh
+```bash
 xattr -dr com.apple.quarantine /Applications/NoSleep.app
 ```
 
@@ -56,27 +58,28 @@ Connect an MCP client over Streamable HTTP to `http://127.0.0.1:7521/mcp` to lis
 update, or delete alarms. The server is on by default and accepts local connections without
 credentials.
 
-Use **Settings → MCP Server** to turn it off or on. If the port is busy, NoSleep asks for another.
+Use **Settings -> MCP Server** to turn it off or on. If the port is busy, NoSleep asks for another.
 Use the port shown in the menu.
 
 ## Development
 
 With Bun and Homebrew installed, run the following to set up the checks and Git hooks.
 
-```sh
+```bash
 rustup component add rustfmt clippy
-brew install cargo-audit cargo-about shfmt
-bunx lefthook install
+brew install cargo-audit cargo-about shfmt shellcheck lefthook actionlint cocogitto
+lefthook install
 make check
 ```
 
-`make check-fix` applies automatic fixes.
+Run `make check-fix` to apply supported fixes before the full check, or `make check-static`
+(`make check-static-fix`) for offline static checks.
 
 ### Releases
 
 From a clean `main` checkout with `cargo-edit` (`cargo set-version`) and Node.js installed:
 
-```sh
+```bash
 make release-patch
 ```
 
