@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: xcode-27
+    runs-on: nomac-cache
     permissions:
       contents: read
     steps:
@@ -76,7 +76,7 @@ jobs:
   homebrew:
     needs: release
     if: github.ref_type == 'tag'
-    runs-on: macos-26
+    runs-on: nomac
     permissions: {}
     steps:
       - uses: hu553in/repo-ops/.github/actions/bump-homebrew-cask@main
