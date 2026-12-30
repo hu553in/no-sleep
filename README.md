@@ -63,7 +63,7 @@ Use the port shown in the menu.
 
 ## Development
 
-With Bun and Homebrew installed, run the following to set up the checks and Git hooks.
+Install Rust through rustup, Bun and Homebrew. Then set up the checks and Git hooks.
 
 ```bash
 rustup component add rustfmt clippy
@@ -72,12 +72,14 @@ lefthook install
 make check
 ```
 
-Run `make check-fix` to apply supported fixes before the full check, or `make check-static`
-(`make check-static-fix`) for offline static checks.
+Run `make check-fix` to apply supported fixes before the full check. For static checks only, use
+`make check-static` or `make check-static-fix`.
 
 ### Releases
 
-From a clean `main` checkout with `cargo-edit` (`cargo set-version`) and Node.js installed:
+Install `cargo-edit` for `cargo set-version` and a compatible version of
+[Node.js](https://github.com/release-it/release-it/blob/main/package.json). Run the release command
+from a clean `main` checkout tracking `origin/main`.
 
 ```bash
 make release-patch
