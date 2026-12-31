@@ -77,6 +77,9 @@ Run `make check-fix` to apply supported fixes before the full check. For static 
 
 ### Releases
 
+Configure Git to sign commits with a key GitHub recognizes. You need permission to push to `main`
+and create `v*` tags.
+
 Install `cargo-edit` for `cargo set-version` and a compatible version of
 [Node.js](https://github.com/release-it/release-it/blob/main/package.json). Run the release command
 from a clean `main` checkout tracking `origin/main`.
