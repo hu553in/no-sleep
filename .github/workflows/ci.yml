@@ -27,13 +27,13 @@ jobs:
           bun-version: 1.5.0
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: rustfmt, clippy, llvm-tools
       - uses: Swatinem/rust-cache@v2
       - uses: hu553in/repo-ops/.github/actions/setup-tools@main
         with:
           lefthook: 'true'
           shfmt: 'true'
-      - run: brew install cargo-audit cargo-about
+      - run: brew install cargo-audit cargo-about cargo-llvm-cov
       - run: make check build
       - name: Package app archive
         run: |

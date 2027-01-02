@@ -8,15 +8,15 @@ after you press **Stop**, it pings and asks **Are you awake?** If you miss the 9
 
 ## Install
 
-Install on Apple Silicon (macOS 13 or later) with [Homebrew](https://brew.sh):
+Install on Apple silicon (macOS 13 or later) with [Homebrew](https://brew.sh):
 
 ```bash
 brew install --cask hu553in/tap/no-sleep
 ```
 
-Or download `NoSleep-macos-arm64.zip` from a
-[release](https://github.com/hu553in/no-sleep/releases), or build from source on macOS 13 or later
-with the Xcode Command Line Tools, [stable Rust](https://www.rust-lang.org/tools/install), and
+You can also download `NoSleep-macos-arm64.zip` from a
+[release](https://github.com/hu553in/no-sleep/releases). To build from source on macOS 13 or later,
+install the Xcode Command Line Tools, [stable Rust](https://www.rust-lang.org/tools/install), and
 [cargo-about](https://github.com/EmbarkStudios/cargo-about):
 
 ```bash
@@ -46,7 +46,7 @@ xattr -dr com.apple.quarantine /Applications/NoSleep.app
 - **Lock Alarms Before Ringing** is off by default and requires **Alarm Protection**. Choose **30
   min**, **1 hr**, **3 hr**, **6 hr**, or **12 hr**. During that interval before an enabled alarm
   rings, you can still change whether it repeats. The menu and MCP block changing its time,
-  disabling it, or deleting it. While any alarm is locked, you also can't quit, shorten the lock,
+  disabling it, or deleting it. While any alarm is locked, you also cannot quit, shorten the lock,
   turn off **Alarm Protection**, or change the wake-up check delay or timeout.
 - **Wake-Up Check Delay** sets the wait after **Stop**. Choose **Off** to skip the check while
   keeping protection during the ring.
@@ -63,17 +63,17 @@ Use the port shown in the menu.
 
 ## Development
 
-Install Rust through rustup, Bun and Homebrew. Then set up the checks and Git hooks.
+Install Git, Make, Rust through rustup, Bun, and Homebrew, then install the check tools:
 
 ```bash
-rustup component add rustfmt clippy
-brew install cargo-audit cargo-about shfmt shellcheck lefthook actionlint cocogitto
-lefthook install
+rustup component add rustfmt clippy llvm-tools
+brew install cargo-audit cargo-about cargo-llvm-cov shfmt shellcheck lefthook actionlint
 make check
 ```
 
-Run `make check-fix` to apply supported fixes before the full check. For static checks only, use
-`make check-static` or `make check-static-fix`.
+Run `make check-static` to skip the vulnerability audit, license check, and tests. Append `-fix` to
+either target to apply fixes first. For optional Git hooks, install Cocogitto (`cog`) and run
+`lefthook install`.
 
 ### Releases
 
@@ -88,10 +88,11 @@ from a clean `main` checkout tracking `origin/main`.
 make release-patch
 ```
 
-Use `make release-minor` or `make release-major` for a larger bump. Pushing the tag triggers CI to
-publish the release ZIP and open a cask update PR in
-[`hu553in/homebrew-tap`](https://github.com/hu553in/homebrew-tap) (requires the `HOMEBREW_TAP_TOKEN`
-Actions secret with **Contents** and **Pull requests** read/write access on that repo).
+Use `make release-minor` or `make release-major` for a larger bump. CI publishes the release ZIP
+with generated release notes and opens a cask update PR in
+[`hu553in/homebrew-tap`](https://github.com/hu553in/homebrew-tap). This needs the
+`HOMEBREW_TAP_TOKEN` Actions secret with **Contents** and **Pull requests** read/write access on
+that repo.
 
 ## Credits
 
